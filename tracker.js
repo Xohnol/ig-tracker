@@ -1,5 +1,46 @@
 (function() {
-    // 1. CLEAR ORIGINAL INSTAGRAM PAGE
+    // 1. READ THE OPEN PROFILE, THEN CLEAR THE ORIGINAL INSTAGRAM PAGE
+    // First path segment only, so /user/followers/ also works.
+    const firstSegment = path => path.split('/').filter(Boolean)[0];
+    const getProfileName = () => firstSegment(window.location.pathname);
+
+    // The page of a profile names its numeric id, which the followers and following lists need.
+    function findProfileId(html) {
+        const match = html.match(/profilePage_(\d+)/) || html.match(/"profile_id":"(\d+)"/);
+        return match ? match[1] : '';
+    }
+
+    // Reads a total such as "1,234 followers" or "1.234 follower" from the profile header.
+    // Shortened totals ("34.7K", "34,7 mila") carry the exact number in a title attribute.
+    function readTotal(labels) {
+        const pattern = new RegExp(`^(\\d[\\d.,\\s]*)(\\D*?)\\s*(?:${labels})$`, 'i');
+        for (const node of document.querySelectorAll('a, li, span, div, button')) {
+            const match = node.textContent.trim().match(pattern);
+            if (!match) continue;
+            const titled = node.matches('[title]') ? node : node.querySelector('[title]');
+            const exact = titled ? titled.title : match[2] === '' ? match[1] : '';
+            const digits = exact.replace(/\D/g, '');
+            if (digits) return Number(digits);
+        }
+        return null;
+    }
+
+    function readOpenProfile() {
+        // After moving around inside Instagram the page source still names the profile
+        // opened first, so its id is used only if the page was loaded on this profile.
+        const [navigation] = performance.getEntriesByType('navigation');
+        const isLoadedHere = Boolean(navigation) && firstSegment(new URL(navigation.name).pathname) === getProfileName();
+        return {
+            username: getProfileName(),
+            userId: isLoadedHere ? findProfileId(document.documentElement.innerHTML) : '',
+            totals: { followers: readTotal('followers?'), following: readTotal('following|(?:profili )?seguiti') }
+        };
+    }
+
+    // If the script is pasted again the profile is no longer on the page: reuse what was read before.
+    const openProfile = document.getElementById('app-container') && window.igTrackerProfile || readOpenProfile();
+    window.igTrackerProfile = openProfile;
+
     window.stop();
     document.body.innerHTML = '';
     document.querySelectorAll('style, link[rel="stylesheet"]').forEach(el => el.remove());
@@ -157,8 +198,6 @@
     const $ = id => document.getElementById(id);
     const runButtons = ['btn-start-followers', 'btn-start-following', 'btn-run-compare-followers', 'btn-run-compare-following', 'btn-run-compare-file'].map($);
 
-    // First path segment only, so /user/followers/ also works.
-    const getProfileName = () => window.location.pathname.split('/').filter(Boolean)[0];
     if (getProfileName()) $('profile-name').textContent = '@' + getProfileName();
 
     // 5. DOM HELPERS
@@ -204,7 +243,9 @@
         );
         return ({ size, expected, message }) => {
             number.textContent = size;
-            total.textContent = `of ${expected} accounts`;
+            const hasTotal = expected !== Infinity;
+            total.textContent = hasTotal ? `of ${expected} accounts` : 'accounts found';
+            bar.parentNode.hidden = !hasTotal;
             bar.style.width = (expected ? Math.min(100, size / expected * 100) : 0) + '%';
             status.textContent = message;
         };
@@ -215,25 +256,42 @@
     // continues from the page where it stopped and keeps the names already found.
     const unfinished = {};
 
-    // Reads the profile and prepares a new extraction.
+    // Finds the profile id and its total, then prepares a new extraction. The open page is
+    // the first source, because Instagram has retired the profile API for many accounts.
     async function startRun(type, username) {
-        const profileResponse = await request(`${API}/users/web_profile_info/?username=${username}`);
-        if (!profileResponse.ok) {
-            throw new Error(`Profile not found or rate limited (Instagram answered ${profileResponse.status}). Wait a few minutes and try again.`);
+        const isOpenProfile = openProfile.username === username;
+        let userId = isOpenProfile ? openProfile.userId : '';
+        let expected = isOpenProfile ? openProfile.totals[type] : null;
+        const answers = [];
+
+        if (!userId) {
+            const page = await fetch(`https://www.instagram.com/${username}/`, { headers: { Accept: 'text/html' } });
+            userId = page.ok ? findProfileId(await page.text()) : '';
+            answers.push(`page ${page.status}`);
         }
 
-        const profile = await profileResponse.json();
-        const user = profile && profile.data && profile.data.user;
-        if (!user) throw new Error('Could not read profile data. Make sure you are logged in to Instagram.');
-
-        // This cookie holds the id of the logged-in account, which can always read its own lists.
-        const viewerId = (document.cookie.match(/ds_user_id=(\d+)/) || [])[1];
-        if (user.is_private && !user.followed_by_viewer && user.id !== viewerId) {
-            throw new Error("This account is private and you don't follow it, so its list can't be accessed.");
+        if (!userId || expected === null) {
+            const response = await request(`${API}/users/web_profile_info/?username=${username}`);
+            const profile = response.ok ? await response.json().catch(() => null) : null;
+            const user = profile && profile.data && profile.data.user;
+            answers.push(`API ${response.status}`);
+            if (user) {
+                // This cookie holds the id of the logged-in account, which can always read its own lists.
+                const viewerId = (document.cookie.match(/ds_user_id=(\d+)/) || [])[1];
+                if (user.is_private && !user.followed_by_viewer && user.id !== viewerId) {
+                    throw new Error("This account is private and you don't follow it, so its list can't be accessed.");
+                }
+                userId = user.id;
+                expected = (type === 'followers' ? user.edge_followed_by : user.edge_follow).count;
+            }
         }
 
-        const expected = (type === 'followers' ? user.edge_followed_by : user.edge_follow).count;
-        return { username, userId: user.id, expected, found: new Set(), pass: 1, sizeBeforePass: 0, maxId: '' };
+        if (!userId) {
+            throw new Error(`Could not read the profile of @${username} (${answers.join(', ')}). Check that you are logged in to Instagram, reload the profile page and run the script again.`);
+        }
+        // Without a total the passes go on until one finds nobody new.
+        if (expected === null) expected = Infinity;
+        return { username, userId, expected, found: new Set(), pass: 1, sizeBeforePass: 0, maxId: '' };
     }
 
     async function extractUsers(type, onProgress) {
@@ -286,7 +344,9 @@
                 continue;
             }
             if (!response.ok) {
-                stopReason = `Instagram answered with error ${response.status}.`;
+                const body = await response.json().catch(() => null);
+                const detail = body && body.message ? ` ("${body.message}")` : '';
+                stopReason = `Instagram refused the list with error ${response.status}${detail}.`;
                 // If a saved position is refused straight away it has expired: next time restart
                 // from the first page, still keeping the names.
                 if (pagesRead === 0) run.maxId = '';
@@ -317,16 +377,21 @@
             }
         }
 
+        if (stopReason && found.size === 0) throw new Error(`${stopReason} Wait a while and try again.`);
+
         const complete = found.size >= expected;
         unfinished[type] = stopReason && !complete ? run : null;
         return { users: found, expected, complete, stopReason };
     }
 
     function describePartial({ users, expected, stopReason }) {
+        if (expected === Infinity && !stopReason) {
+            return `${users.size} accounts found. The total of the profile could not be read, so the list may not be complete. To check it, reload the profile page, wait until the followers number is visible and run the script again.`;
+        }
         const reason = stopReason
             ? `${stopReason} Wait a while, then press the same button: it continues from here.`
             : 'Instagram did not send the other accounts. The full list is in the Instagram export of the profile owner, which Compare Lists can load.';
-        return `Partial extraction: ${users.size} of ${expected}. ${reason}`;
+        return `Partial extraction: ${users.size}${expected === Infinity ? '' : ` of ${expected}`}. ${reason}`;
     }
 
     // Runs one job at a time: two extractions together would double the request rate.
@@ -491,4 +556,4 @@
     $('btn-run-compare-file').onclick = runFileComparison;
     showView(tabs[0]);
 })();
-//25
+//26

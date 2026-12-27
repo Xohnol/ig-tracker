@@ -24,7 +24,7 @@ A lightweight, high-precision Instagram followers and following tracking tool wr
 ## 🛠️ How to Use
 
 1. **Copy the Script:** Go to the [IG Tracker Tool](https://xohnol.github.io/ig-tracker/) and click the **Copy Code** button.
-2. Go to the Instagram profile of the target user you want to analyze on your desktop browser.
+2. Go to the Instagram profile of the target user you want to analyze on your desktop browser. Reload the page and wait until the followers number is visible: the tool reads the profile data from there.
 3. Open the Developer Tools console (Press `F12`, or Right-click -> *Inspect* -> *Console*).
 4. Paste the code into the console and hit `Enter`.*(Note: if your browser blocks you, you might need to type `allow pasting` in the console first to enable pasting)*.
 5. Use the dashboard to extract followers, following, or compare data.
