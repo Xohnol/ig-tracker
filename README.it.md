@@ -35,6 +35,13 @@ Uno strumento leggero e ad alta precisione per il monitoraggio dei follower e fo
 > 3. Vai alla sezione **"Compare Lists"** della dashboard, incolla la tua vecchia lista salvata ed esegui il confronto.
 > 4. Lo strumento confronterà la tua lista vecchia con i dati live attuali dell'utente target, mostrandoti esattamente chi ha smesso di seguirlo e chi è nuovo!
 
+> 📦 **Come Ottenere la Lista Completa, con Qualsiasi Numero di Follower:**
+> 1. Il proprietario del profilo apre [Esporta le tue informazioni](https://accountscenter.instagram.com/info_and_permissions/dyi/), seleziona solo **Follower e persone/Pagine seguite** e imposta l'intervallo di date su **Sempre**.
+> 2. Quando il file è pronto, scaricalo ed estrai lo ZIP: servono `followers_1` (con `followers_2` e successivi, se presenti) e `following`.
+> 3. In **"Compare Lists"** carica la lista vecchia con **"Load File"**, poi premi **"Compare with File"** e scegli quella nuova. Nessuna richiesta viene inviata a Instagram.
+>
+> L'estrazione diretta può invece restare parziale sui profili grandi, perché è Instagram a decidere quanti nomi inviare. Se si interrompe, i nomi raccolti restano e **"Continue Extraction"** riparte da lì finché la scheda è aperta.
+
 ---
 
 ## ✨ Caratteristiche Principali

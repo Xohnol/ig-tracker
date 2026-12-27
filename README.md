@@ -35,6 +35,13 @@ A lightweight, high-precision Instagram followers and following tracking tool wr
 > 3. Go to the **"Compare Lists"** section of the dashboard, paste your saved old list, and run the comparison.
 > 4. The tool will compare your old list with the target user's current live data, showing you exactly who unfollowed them or who is new!
 
+> 📦 **How to Get the Full List, with Any Number of Followers:**
+> 1. The profile owner opens [Export your information](https://accountscenter.instagram.com/info_and_permissions/dyi/), selects only **Followers and following** and sets the date range to **All time**.
+> 2. When the file is ready, download it and unzip it: you need `followers_1` (plus `followers_2` and so on, if present) and `following`.
+> 3. In **"Compare Lists"** load the old list with **"Load File"**, then press **"Compare with File"** and choose the new one. No request is sent to Instagram.
+>
+> Direct extraction can stay partial on large profiles, because Instagram decides how many names it sends. If it stops, the names collected so far are kept and **"Continue Extraction"** resumes from there while the tab is open.
+
 ---
 
 ## ✨ Key Features

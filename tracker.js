@@ -6,16 +6,17 @@
 
     // 2. CONSTANTS
     const API = 'https://www.instagram.com/api/v1';
-    const REQUEST_OPTIONS = { headers: { 'X-IG-App-ID': '936619743392459' } };
     const PAGE_SIZE = 50;
     const MAX_PASSES = 8;
-    const MAX_RATE_LIMIT_RETRIES = 5;
-    const RATE_LIMIT_PAUSE_MS = 15000;
     const PASS_PAUSE_MS = 4000;
+    // Seconds to wait each time Instagram asks to slow down, before stopping.
+    const RATE_LIMIT_PAUSES = [15, 30, 60, 120, 240];
 
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
     // Random 1.5s - 2.5s pause between two requests.
     const pace = () => sleep(1500 + Math.random() * 1000);
+    // New options for every request: the page can wrap fetch and change the object it gets.
+    const request = url => fetch(url, { headers: { 'X-IG-App-ID': '936619743392459' } });
 
     // 3. INJECT CUSTOM STYLES (light or dark, following the system setting)
     const style = document.createElement('style');
@@ -60,7 +61,7 @@
         #app-container textarea { height: 160px; resize: vertical; }
         #app-container textarea[readonly] { height: 320px; }
         #app-container textarea::placeholder { color: var(--muted); opacity: 1; }
-        .field-label { display: block; margin-bottom: 6px; font-weight: 600; }
+        .hint { max-width: 62ch; margin-top: 12px !important; font-size: 14px; }
 
         .actions { display: flex; flex-wrap: wrap; gap: 12px; }
         .action-btn { min-height: 42px; padding: 0 20px; border: 1px solid var(--accent); border-radius: 6px; background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 600; cursor: pointer; }
@@ -78,6 +79,7 @@
         .track div { width: 0; height: 100%; border-radius: 3px; background: var(--accent); transition: width 0.3s ease; }
         .notice { margin: 16px 0 !important; padding: 10px 14px; border-radius: 6px; background: var(--warn-bg); color: var(--warn-ink); }
         .notice.error { background: var(--error-bg); color: var(--error-ink); }
+        .list-head label { font-weight: 600; }
         .list-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; margin: 20px 0 8px; }
 
         .strip { display: flex; gap: 2px; height: 14px; margin: 16px 0 20px; border-radius: 4px; overflow: hidden; }
@@ -134,13 +136,18 @@
                 </section>
                 <section class="view" id="view-compare" hidden>
                     <h2>Compare Lists</h2>
-                    <p class="intro">Paste a list you saved earlier. It is compared with the profile's current data, which is extracted again now.</p>
-                    <label class="field-label" for="old-list">Old list</label>
+                    <p class="intro">Paste a list you saved earlier, or load it from a file, then choose what to compare it with.</p>
+                    <div class="list-head">
+                        <label for="old-list">Old list</label>
+                        <button class="action-btn secondary" id="btn-load-old">Load File</button>
+                    </div>
                     <textarea id="old-list" spellcheck="false" placeholder="mario.rossi&#10;luca_bianchi&#10;giulia99"></textarea>
                     <div class="actions" style="margin-top: 16px;">
                         <button class="action-btn" id="btn-run-compare-followers">Compare with Followers</button>
                         <button class="action-btn" id="btn-run-compare-following">Compare with Following</button>
+                        <button class="action-btn" id="btn-run-compare-file">Compare with File</button>
                     </div>
+                    <p class="hint muted">Followers and Following are extracted from Instagram now. The files of an Instagram export (followers_1, following) hold the full list, whatever its size.</p>
                     <div class="results" id="compare-results"></div>
                 </section>
             </main>
@@ -148,7 +155,7 @@
     `;
 
     const $ = id => document.getElementById(id);
-    const runButtons = ['btn-start-followers', 'btn-start-following', 'btn-run-compare-followers', 'btn-run-compare-following'].map($);
+    const runButtons = ['btn-start-followers', 'btn-start-following', 'btn-run-compare-followers', 'btn-run-compare-following', 'btn-run-compare-file'].map($);
 
     // First path segment only, so /user/followers/ also works.
     const getProfileName = () => window.location.pathname.split('/').filter(Boolean)[0];
@@ -203,85 +210,121 @@
     }
 
     // 6. MULTI-PASS EXTRACTION ENGINE
-    async function extractUsers(type, onProgress) {
-        const username = getProfileName();
-        if (!username) throw new Error('You are not on a user profile page.');
+    // Extractions stopped halfway, by list type. Starting the same one again
+    // continues from the page where it stopped and keeps the names already found.
+    const unfinished = {};
 
-        const profileResponse = await fetch(`${API}/users/web_profile_info/?username=${username}`, REQUEST_OPTIONS);
-        if (!profileResponse.ok) throw new Error('Profile not found or rate limited.');
+    // Reads the profile and prepares a new extraction.
+    async function startRun(type, username) {
+        const profileResponse = await request(`${API}/users/web_profile_info/?username=${username}`);
+        if (!profileResponse.ok) {
+            throw new Error(`Profile not found or rate limited (Instagram answered ${profileResponse.status}). Wait a few minutes and try again.`);
+        }
 
         const profile = await profileResponse.json();
         const user = profile && profile.data && profile.data.user;
         if (!user) throw new Error('Could not read profile data. Make sure you are logged in to Instagram.');
-        if (user.is_private && !user.followed_by_viewer) {
+
+        // This cookie holds the id of the logged-in account, which can always read its own lists.
+        const viewerId = (document.cookie.match(/ds_user_id=(\d+)/) || [])[1];
+        if (user.is_private && !user.followed_by_viewer && user.id !== viewerId) {
             throw new Error("This account is private and you don't follow it, so its list can't be accessed.");
         }
 
         const expected = (type === 'followers' ? user.edge_followed_by : user.edge_follow).count;
-        const found = new Set();
-        const report = message => onProgress({ size: found.size, expected, message });
-        let interrupted = false;
-        let rateLimitRetries = 0;
-
-        report('Starting pass 1...');
-
-        for (let pass = 1; found.size < expected; pass++) {
-            const sizeBeforePass = found.size;
-            let maxId = '';
-
-            while (true) {
-                const url = `${API}/friendships/${user.id}/${type}/?count=${PAGE_SIZE}${maxId ? '&max_id=' + encodeURIComponent(maxId) : ''}`;
-
-                let response;
-                try {
-                    response = await fetch(url, REQUEST_OPTIONS);
-                } catch (networkError) {
-                    interrupted = true;
-                    break;
-                }
-
-                if (response.status === 429) {
-                    rateLimitRetries++;
-                    if (rateLimitRetries > MAX_RATE_LIMIT_RETRIES) {
-                        throw new Error('Rate limited too many times. Wait a few minutes and try again.');
-                    }
-                    report(`Rate limit hit (${rateLimitRetries}/${MAX_RATE_LIMIT_RETRIES}). Pausing 15 seconds...`);
-                    await sleep(RATE_LIMIT_PAUSE_MS);
-                    continue;
-                }
-                if (!response.ok) {
-                    interrupted = true;
-                    break;
-                }
-
-                rateLimitRetries = 0;
-                const data = await response.json();
-                for (const u of data.users || []) {
-                    if (u && u.username) found.add(u.username.trim().toLowerCase());
-                }
-                report(`Pass ${pass}: fetching next batch...`);
-
-                maxId = data.next_max_id;
-                if (!maxId) break;
-                await pace();
-            }
-
-            // Stop when done, blocked, out of passes, or when a pass found nobody new.
-            // No pause is needed here because no request follows.
-            if (interrupted || found.size >= expected || found.size === sizeBeforePass || pass === MAX_PASSES) break;
-
-            report(`Pass ${pass} ended early: Instagram truncated the results. Pausing before the next pass...`);
-            await pace();
-            await sleep(PASS_PAUSE_MS);
-        }
-
-        return { users: found, expected, complete: found.size >= expected, interrupted };
+        return { username, userId: user.id, expected, found: new Set(), pass: 1, sizeBeforePass: 0, maxId: '' };
     }
 
-    function describePartial({ users, expected, interrupted }) {
-        const reason = interrupted
-            ? 'Instagram blocked a request or the network failed.'
-            : 'Instagram did not return all accounts.';
+    async function extractUsers(type, onProgress) {
+        const username = getProfileName();
+        if (!username) throw new Error('You are not on a user profile page.');
+
+        const saved = unfinished[type];
+        const canContinue = Boolean(saved) && saved.username === username;
+        const run = canContinue ? saved : await startRun(type, username);
+        const { found, expected } = run;
+
+        const startedAt = Date.now();
+        const sizeAtStart = found.size;
+        let pagesRead = 0;
+        let rateLimitHits = 0;
+        let stopReason = '';
+
+        const report = message => onProgress({ size: found.size, expected, message });
+        const timeLeft = () => {
+            if (run.pass > 1 || pagesRead < 3) return '';
+            const msPerName = (Date.now() - startedAt) / (found.size - sizeAtStart);
+            const minutes = Math.round(msPerName * (expected - found.size) / 60000);
+            return Number.isFinite(minutes) && minutes > 1 ? ` About ${minutes} minutes left, keep this tab open.` : '';
+        };
+
+        report(canContinue ? 'Continuing from where it stopped...' : 'Starting pass 1...');
+
+        let finished = found.size >= expected;
+        while (!finished) {
+            const url = `${API}/friendships/${run.userId}/${type}/?count=${PAGE_SIZE}${run.maxId ? '&max_id=' + encodeURIComponent(run.maxId) : ''}`;
+
+            let response;
+            let data;
+            try {
+                response = await request(url);
+                if (response.ok) data = await response.json();
+            } catch (err) {
+                stopReason = `No valid answer from Instagram (${err.message}).`;
+                break;
+            }
+
+            if (response.status === 429) {
+                if (rateLimitHits === RATE_LIMIT_PAUSES.length) {
+                    stopReason = 'Instagram keeps asking to slow down.';
+                    break;
+                }
+                const seconds = RATE_LIMIT_PAUSES[rateLimitHits++];
+                report(`Instagram asked to slow down (${rateLimitHits}/${RATE_LIMIT_PAUSES.length}). Pausing ${seconds} seconds...`);
+                await sleep(seconds * 1000);
+                continue;
+            }
+            if (!response.ok) {
+                stopReason = `Instagram answered with error ${response.status}.`;
+                // If a saved position is refused straight away it has expired: next time restart
+                // from the first page, still keeping the names.
+                if (pagesRead === 0) run.maxId = '';
+                break;
+            }
+
+            rateLimitHits = 0;
+            pagesRead++;
+            for (const u of data.users || []) {
+                if (u && u.username) found.add(u.username.trim().toLowerCase());
+            }
+
+            run.maxId = data.next_max_id || '';
+            if (run.maxId) {
+                report(`Pass ${run.pass}: fetching next batch...${timeLeft()}`);
+                await pace();
+                continue;
+            }
+
+            // End of a pass. Stop when done, out of passes, or when it found nobody new.
+            finished = found.size >= expected || found.size === run.sizeBeforePass || run.pass === MAX_PASSES;
+            if (!finished) {
+                report(`Pass ${run.pass} ended early: Instagram truncated the results. Pausing before the next pass...`);
+                run.pass++;
+                run.sizeBeforePass = found.size;
+                await pace();
+                await sleep(PASS_PAUSE_MS);
+            }
+        }
+
+        const complete = found.size >= expected;
+        unfinished[type] = stopReason && !complete ? run : null;
+        return { users: found, expected, complete, stopReason };
+    }
+
+    function describePartial({ users, expected, stopReason }) {
+        const reason = stopReason
+            ? `${stopReason} Wait a while, then press the same button: it continues from here.`
+            : 'Instagram did not send the other accounts. The full list is in the Instagram export of the profile owner, which Compare Lists can load.';
         return `Partial extraction: ${users.size} of ${expected}. ${reason}`;
     }
 
@@ -297,6 +340,9 @@
         } finally {
             button.textContent = label;
             runButtons.forEach(b => { b.disabled = false; });
+            ['followers', 'following'].forEach(type => {
+                $(`btn-start-${type}`).textContent = unfinished[type] ? 'Continue Extraction' : 'Start Extraction';
+            });
         }
     }
 
@@ -321,7 +367,7 @@
     }
 
     // 8. COMPARISON LOGIC
-    function renderComparison(container, type, oldSet, result) {
+    function renderComparison(container, title, oldSet, result) {
         const gone = Array.from(oldSet).filter(name => !result.users.has(name));
         const added = Array.from(result.users).filter(name => !oldSet.has(name));
         const groups = [
@@ -345,8 +391,8 @@
             figures.append(el('div', {}, term, el('dd', { textContent: count })));
         }
 
-        const column = (title, names, emptyText, buttonId) => {
-            const head = el('div', { className: 'list-head' }, el('h3', { textContent: title }));
+        const column = (heading, names, emptyText, buttonId) => {
+            const head = el('div', { className: 'list-head' }, el('h3', { textContent: heading }));
             if (names.length === 0) return el('div', {}, head, el('p', { className: 'muted', textContent: emptyText }));
             const text = names.join('\n');
             head.append(copyButton(buttonId, text));
@@ -354,7 +400,7 @@
         };
 
         container.replaceChildren(
-            el('h3', { textContent: `Comparison with ${type === 'followers' ? 'Followers' : 'Following'}` }),
+            el('h3', { textContent: `Comparison with ${title}` }),
             el('p', { className: 'muted', textContent: `Old list: ${oldSet.size} accounts. Current list: ${result.users.size} accounts.` })
         );
         // An incomplete current list produces false positives among the missing users.
@@ -370,16 +416,57 @@
         );
     }
 
+    // Reads usernames from an Instagram export (JSON or HTML) or from a plain list.
+    // An export names every account with a link to its profile, in all its versions.
+    function parseUsernames(text) {
+        const links = Array.from(text.matchAll(/instagram\.com\\?\/(?:_u\\?\/)?([\w.]+)/gi), match => match[1]);
+        // JSON or HTML without profile links holds no names, so it is not read as a plain list.
+        const isExport = links.length > 0 || /^\s*[[{<]/.test(text);
+        const names = isExport ? links : text.split(/[\s,]+/).filter(Boolean);
+        return new Set(names.map(name => name.toLowerCase()));
+    }
+
+    // Opens the file picker. Large exports are split in several files, so more than one can be chosen.
+    function pickList(onList) {
+        const input = el('input', { type: 'file', multiple: true, accept: '.json,.html,.txt,.csv' });
+        input.onchange = async () => {
+            const files = Array.from(input.files);
+            const texts = await Promise.all(files.map(file => file.text()));
+            const names = new Set(texts.flatMap(text => Array.from(parseUsernames(text))));
+            const fileNames = files.map(file => file.name).join(', ');
+            if (names.size === 0) {
+                $('compare-results').replaceChildren(notice(`No usernames found in ${fileNames}.`, true));
+                return;
+            }
+            onList(names, fileNames);
+        };
+        input.click();
+    }
+
+    // Returns the old list, or shows what is missing and returns null.
+    function readOldList() {
+        const oldSet = parseUsernames($('old-list').value);
+        if (oldSet.size > 0) return oldSet;
+        $('compare-results').replaceChildren(notice('Paste or load the old list first.', true));
+        $('old-list').focus();
+        return null;
+    }
+
     function runComparison(type) {
         const container = $('compare-results');
-        const oldSet = new Set($('old-list').value.toLowerCase().split(/[\s,]+/).filter(Boolean));
-        if (oldSet.size === 0) {
-            container.replaceChildren(notice('Paste the old list first.', true));
-            $('old-list').focus();
-            return;
-        }
+        const oldSet = readOldList();
+        if (!oldSet) return;
         return runJob($(`btn-run-compare-${type}`), container, async onProgress => {
-            renderComparison(container, type, oldSet, await extractUsers(type, onProgress));
+            const result = await extractUsers(type, onProgress);
+            renderComparison(container, type === 'followers' ? 'Followers' : 'Following', oldSet, result);
+        });
+    }
+
+    function runFileComparison() {
+        const oldSet = readOldList();
+        if (!oldSet) return;
+        pickList((users, fileNames) => {
+            renderComparison($('compare-results'), fileNames, oldSet, { users, complete: true });
         });
     }
 
@@ -399,6 +486,8 @@
         $(`btn-start-${type}`).onclick = () => runExtraction(type);
         $(`btn-run-compare-${type}`).onclick = () => runComparison(type);
     });
+    $('btn-load-old').onclick = () => pickList(names => { $('old-list').value = Array.from(names).join('\n'); });
+    $('btn-run-compare-file').onclick = runFileComparison;
     showView(tabs[0]);
 })();
-//23
+//24
