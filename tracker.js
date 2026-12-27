@@ -114,7 +114,7 @@
     document.body.innerHTML = `
         <div id="app-container">
             <header id="topbar">
-                <h1>IG Tracker<span id="profile-name"></span></h1>
+                <h1>IG Tracker<span id="profile-name" translate="no"></span></h1>
                 <nav>
                     <button class="menu-btn" id="nav-followers" data-view="view-followers">Extract Followers</button>
                     <button class="menu-btn" id="nav-following" data-view="view-following">Extract Following</button>
@@ -163,6 +163,7 @@
 
     // 5. DOM HELPERS
     // Usernames and messages always go through textContent, never through HTML.
+    // Username lists are marked translate: false so that a browser translating the page leaves them alone.
     function el(tag, props, ...children) {
         const node = Object.assign(document.createElement(tag), props);
         node.append(...children);
@@ -396,7 +397,7 @@
             if (names.length === 0) return el('div', {}, head, el('p', { className: 'muted', textContent: emptyText }));
             const text = names.join('\n');
             head.append(copyButton(buttonId, text));
-            return el('div', {}, head, el('div', { className: 'user-list', tabIndex: 0, textContent: text }));
+            return el('div', {}, head, el('div', { className: 'user-list', tabIndex: 0, translate: false, textContent: text }));
         };
 
         container.replaceChildren(
@@ -490,4 +491,4 @@
     $('btn-run-compare-file').onclick = runFileComparison;
     showView(tabs[0]);
 })();
-//24
+//25
