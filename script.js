@@ -1,53 +1,53 @@
-let codiceCompleto = '';
+const button = document.getElementById('copy-btn');
+const errorText = document.getElementById('copy-error');
+const LABEL = 'Copy Script';
+let trackerCode = '';
+let resetTimer;
+
+function showError(message) {
+    errorText.textContent = message;
+    errorText.hidden = false;
+}
 
 fetch('tracker.js')
     .then(response => {
-        if (!response.ok) throw new Error('File tracker.js non trovato nella repository');
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
         return response.text();
     })
-    .then(testoCodice => {
-        codiceCompleto = testoCodice;
+    .then(text => {
+        trackerCode = text;
+        button.textContent = LABEL;
+        button.disabled = false;
     })
     .catch(err => {
-        console.error('Errore nel caricamento di tracker.js:', err);
+        console.error('Could not load tracker.js:', err);
+        button.textContent = 'Script not available';
+        showError('The script could not be loaded. Check your connection and reload the page.');
     });
 
-function copiaTestoNegliAppunti(testo) {
-    if (navigator.clipboard) {
-        return navigator.clipboard.writeText(testo);
-    } else {
-        const area = document.createElement('textarea');
-        area.value = testo;
-        area.style.position = 'fixed';
-        document.body.appendChild(area);
-        area.select();
-        document.execCommand('copy');
-        document.body.removeChild(area);
-        return Promise.resolve();
-    }
+async function copyText(text) {
+    if (navigator.clipboard) return navigator.clipboard.writeText(text);
+
+    // Fallback for pages opened without HTTPS.
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.style.position = 'fixed';
+    document.body.appendChild(area);
+    area.select();
+    const copied = document.execCommand('copy');
+    area.remove();
+    if (!copied) throw new Error('execCommand copy failed');
 }
 
-document.getElementById('copy-btn').addEventListener('click', function() {
-    if (!codiceCompleto) {
-        alert('Sto ancora scaricando il codice di tracker.js, attendi un istante...');
+button.addEventListener('click', async () => {
+    try {
+        await copyText(trackerCode);
+    } catch (err) {
+        showError('The browser blocked copying. Allow clipboard access and try again.');
         return;
     }
-
-    copiaTestoNegliAppunti(codiceCompleto).then(() => {
-        const bottone = this;
-        const testoOriginale = bottone.innerText;
-
-        bottone.innerText = '✓ Copied!';
-        bottone.style.backgroundColor = '#34d399';
-        bottone.style.transform = 'scale(0.96)';
-
-        setTimeout(() => {
-            bottone.style.transform = 'scale(1)';
-        }, 100);
-
-        setTimeout(() => {
-            bottone.innerText = testoOriginale;
-            bottone.style.backgroundColor = '';
-        }, 2000);
-    });
+    errorText.hidden = true;
+    button.textContent = '✓ Copied!';
+    clearTimeout(resetTimer);
+    resetTimer = setTimeout(() => { button.textContent = LABEL; }, 2000);
 });

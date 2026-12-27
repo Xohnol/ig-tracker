@@ -4,405 +4,401 @@
     document.body.innerHTML = '';
     document.querySelectorAll('style, link[rel="stylesheet"]').forEach(el => el.remove());
 
-    // 2. INJECT CUSTOM STYLES
+    // 2. CONSTANTS
+    const API = 'https://www.instagram.com/api/v1';
+    const REQUEST_OPTIONS = { headers: { 'X-IG-App-ID': '936619743392459' } };
+    const PAGE_SIZE = 50;
+    const MAX_PASSES = 8;
+    const MAX_RATE_LIMIT_RETRIES = 5;
+    const RATE_LIMIT_PAUSE_MS = 15000;
+    const PASS_PAUSE_MS = 4000;
+
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+    // Random 1.5s - 2.5s pause between two requests.
+    const pace = () => sleep(1500 + Math.random() * 1000);
+
+    // 3. INJECT CUSTOM STYLES (light or dark, following the system setting)
     const style = document.createElement('style');
-    style.innerHTML = `
-        body { margin: 0; padding: 0; background-color: #0f0f11; color: #e1e1e1; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; overflow: hidden; }
-        #app-container { display: flex; height: 100vh; width: 100vw; }
-        #sidebar { width: 280px; background-color: #18181b; border-right: 1px solid #27272a; padding: 24px; display: flex; flex-direction: column; gap: 12px; }
-        #sidebar h1 { font-size: 24px; font-weight: 800; background: linear-gradient(to right, #10b981, #3b82f6); -webkit-background-clip: text; -webkit-text-fill-color: transparent; margin-top: 0; margin-bottom: 24px; letter-spacing: -0.5px; }
-        .menu-btn { background-color: #27272a; color: #fff; border: 1px solid #3f3f46; padding: 12px 16px; border-radius: 8px; cursor: pointer; font-size: 14px; font-weight: 500; text-align: left; transition: all 0.2s; outline: none; }
-        .menu-btn:hover { background-color: #3f3f46; border-color: #52525b; }
-        .menu-btn.active { background-color: #2563eb; border-color: #3b82f6; }
-        #main-content { flex: 1; padding: 40px; overflow-y: auto; background-color: #09090b; }
-        .card { background-color: #18181b; border: 1px solid #27272a; border-radius: 12px; padding: 24px; max-width: 800px; margin: 0 auto; }
-        textarea { width: 100%; height: 150px; background-color: #09090b; color: #10b981; border: 1px solid #3f3f46; border-radius: 8px; padding: 12px; font-family: monospace; resize: vertical; box-sizing: border-box; margin-bottom: 16px; }
-
-        .action-btn {
-            display: block; width: 100%; padding: 16px; border-radius: 12px;
-            font-size: 15px; font-weight: 700; cursor: pointer; transition: all 0.2s ease;
-            border: none; background-color: #10b981; color: #042f2e;
-            box-shadow: 0 4px 14px rgba(16, 185, 129, 0.3); outline: none;
+    style.textContent = `
+        :root {
+            color-scheme: light dark;
+            --bg: #f3f6f8; --surface: #ffffff; --ink: #10202b; --muted: #526470; --line: #d5dfe5;
+            --accent: #0077c8; --accent-hover: #0067ae; --on-accent: #ffffff;
+            --gone: #c2410c; --new: #0077c8; --same: #b4c1ca;
+            --warn-bg: #fff4dc; --warn-ink: #6b4300; --error-bg: #fdeae6; --error-ink: #8f2411;
         }
-        .action-btn:hover { background-color: #34d399; transform: translateY(-2px); box-shadow: 0 6px 20px rgba(16, 185, 129, 0.4); }
-        .action-btn:active { transform: translateY(0); }
-        .action-btn.btn-blue { background-color: #2563eb; color: #ffffff; box-shadow: 0 4px 14px rgba(37, 99, 235, 0.3); }
-        .action-btn.btn-blue:hover { background-color: #3b82f6; box-shadow: 0 6px 20px rgba(37, 99, 235, 0.4); }
-        .action-btn.btn-purple { background-color: #8b5cf6; color: #ffffff; box-shadow: 0 4px 14px rgba(139, 92, 246, 0.3); }
-        .action-btn.btn-purple:hover { background-color: #a78bfa; box-shadow: 0 6px 20px rgba(139, 92, 246, 0.4); }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg: #0d151b; --surface: #141f27; --ink: #e6eef3; --muted: #9aacb8; --line: #2a3b46;
+                --accent: #4db5f2; --accent-hover: #7ac8f6; --on-accent: #06202f;
+                --gone: #e0703a; --new: #2b8fd6; --same: #4b5f6c;
+                --warn-bg: #33280f; --warn-ink: #f5d58a; --error-bg: #3a1c16; --error-ink: #ffb9a8;
+            }
+        }
+        html, body { margin: 0; padding: 0; height: 100%; background: var(--bg); }
+        #app-container { display: flex; flex-direction: column; height: 100vh; background: var(--bg); color: var(--ink); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+        #app-container * { box-sizing: border-box; }
+        #app-container [hidden] { display: none !important; }
 
-        .list-container { margin-top: 20px; max-height: 400px; overflow-y: auto; border: 1px solid #27272a; border-radius: 8px; padding: 12px; }
-        .list-item { padding: 8px; border-bottom: 1px solid #27272a; font-family: monospace; }
-        .list-item:last-child { border-bottom: none; }
+        #topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0 32px; padding: 0 24px; background: var(--surface); border-bottom: 1px solid var(--line); }
+        #topbar h1 { margin: 0; padding: 14px 0; font-size: 17px; font-weight: 700; letter-spacing: -0.2px; }
+        #topbar h1 span { margin-left: 8px; font-weight: 400; color: var(--muted); }
+        #topbar nav { display: flex; gap: 24px; }
+        .menu-btn { padding: 14px 0 12px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); font: inherit; white-space: nowrap; cursor: pointer; }
+        .menu-btn:hover { color: var(--ink); }
+        .menu-btn.active { color: var(--ink); font-weight: 600; border-bottom-color: var(--accent); }
+
+        #main-content { flex: 1; overflow-y: auto; padding: 40px 24px 64px; }
+        .view { max-width: 840px; margin: 0 auto; }
+        .view h2 { margin: 0 0 4px; font-size: 26px; line-height: 1.25; font-weight: 700; letter-spacing: -0.4px; }
+        .view h3 { margin: 0; font-size: 15px; font-weight: 600; }
+        .view p { margin: 0; }
+        .muted { color: var(--muted); }
+        .intro { max-width: 62ch; margin-bottom: 24px !important; color: var(--muted); }
+
+        #app-container textarea, .user-list { display: block; width: 100%; margin: 0; padding: 12px 14px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; font: 13px/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+        #app-container textarea { height: 160px; resize: vertical; }
+        #app-container textarea[readonly] { height: 320px; }
+        #app-container textarea::placeholder { color: var(--muted); opacity: 1; }
+        .field-label { display: block; margin-bottom: 6px; font-weight: 600; }
+
+        .actions { display: flex; flex-wrap: wrap; gap: 12px; }
+        .action-btn { min-height: 42px; padding: 0 20px; border: 1px solid var(--accent); border-radius: 6px; background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 600; cursor: pointer; }
+        .action-btn:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+        .action-btn.secondary { min-height: 34px; padding: 0 14px; background: transparent; border-color: var(--line); color: var(--ink); font-size: 14px; }
+        .action-btn.secondary:hover { border-color: var(--muted); }
+        .action-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        #app-container :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+        .results { margin-top: 32px; }
+        .results:empty { display: none; }
+        .count { font-size: 32px; line-height: 1.2; font-weight: 700; letter-spacing: -0.6px; }
+        .count small { margin-left: 6px; font-size: 15px; font-weight: 400; letter-spacing: 0; color: var(--muted); }
+        .track { height: 6px; margin: 12px 0; border-radius: 3px; background: var(--line); overflow: hidden; }
+        .track div { width: 0; height: 100%; border-radius: 3px; background: var(--accent); transition: width 0.3s ease; }
+        .notice { margin: 16px 0 !important; padding: 10px 14px; border-radius: 6px; background: var(--warn-bg); color: var(--warn-ink); }
+        .notice.error { background: var(--error-bg); color: var(--error-ink); }
+        .list-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; margin: 20px 0 8px; }
+
+        .strip { display: flex; gap: 2px; height: 14px; margin: 16px 0 20px; border-radius: 4px; overflow: hidden; }
+        .strip div { min-width: 4px; flex-basis: 0; }
+        .figures { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
+        .figures dt { display: flex; align-items: baseline; gap: 8px; color: var(--muted); }
+        .figures dt::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 2px; background: var(--mark); }
+        .figures dd { margin: 0; font-size: 32px; line-height: 1.3; font-weight: 700; letter-spacing: -0.6px; }
+        .figures, .figures dt { margin: 0; }
+        .columns { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 12px; }
+        .columns > div { min-width: 0; }
+        .user-list { max-height: 320px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+        @media (max-width: 640px) {
+            #topbar { padding: 0 16px; }
+            #topbar h1 { padding-bottom: 0; }
+            #topbar nav { width: 100%; gap: 14px; overflow-x: auto; }
+            .menu-btn { font-size: 13px; }
+            #main-content { padding: 28px 16px 48px; }
+            .columns { grid-template-columns: 1fr; gap: 0; }
+            .figures { gap: 12px; }
+            .figures dt { font-size: 13px; line-height: 1.3; }
+            .figures dd { font-size: 26px; }
+        }
+        @media (prefers-reduced-motion: reduce) { .track div { transition: none; } }
     `;
     document.head.appendChild(style);
 
-    // 3. CREATE APP INTERFACE
-    const appHTML = `
+    // 4. CREATE APP INTERFACE
+    // All views stay in the page and are only shown or hidden, so changing tab
+    // never loses a running extraction, its results or a pasted list.
+    document.body.innerHTML = `
         <div id="app-container">
-            <div id="sidebar">
-                <h1>IG Tracker</h1>
-                <button class="menu-btn" id="nav-compare">1. Compare Lists</button>
-                <button class="menu-btn" id="nav-followers">2. Extract Followers</button>
-                <button class="menu-btn" id="nav-following">3. Extract Following</button>
-                <div style="margin-top: auto; font-size: 12px; color: #71717a;">
-                    Status: <span style="color: #10b981;">Multi-Pass Engine Active</span>
-                </div>
-            </div>
-            <div id="main-content">
-                <div id="view-container" class="card">
-                    <h2>Welcome</h2>
-                    <p style="color: #a1a1aa;">Select an option from the sidebar to get started.</p>
-                </div>
-            </div>
+            <header id="topbar">
+                <h1>IG Tracker<span id="profile-name"></span></h1>
+                <nav>
+                    <button class="menu-btn" id="nav-followers" data-view="view-followers">Extract Followers</button>
+                    <button class="menu-btn" id="nav-following" data-view="view-following">Extract Following</button>
+                    <button class="menu-btn" id="nav-compare" data-view="view-compare">Compare Lists</button>
+                </nav>
+            </header>
+            <main id="main-content">
+                <section class="view" id="view-followers">
+                    <h2>Extract Followers</h2>
+                    <p class="intro">Extract the full list of users following this profile.</p>
+                    <div class="actions"><button class="action-btn" id="btn-start-followers">Start Extraction</button></div>
+                    <div class="results" id="followers-results"></div>
+                </section>
+                <section class="view" id="view-following" hidden>
+                    <h2>Extract Following</h2>
+                    <p class="intro">Extract the full list of users this profile is following.</p>
+                    <div class="actions"><button class="action-btn" id="btn-start-following">Start Extraction</button></div>
+                    <div class="results" id="following-results"></div>
+                </section>
+                <section class="view" id="view-compare" hidden>
+                    <h2>Compare Lists</h2>
+                    <p class="intro">Paste a list you saved earlier. It is compared with the profile's current data, which is extracted again now.</p>
+                    <label class="field-label" for="old-list">Old list</label>
+                    <textarea id="old-list" spellcheck="false" placeholder="mario.rossi&#10;luca_bianchi&#10;giulia99"></textarea>
+                    <div class="actions" style="margin-top: 16px;">
+                        <button class="action-btn" id="btn-run-compare-followers">Compare with Followers</button>
+                        <button class="action-btn" id="btn-run-compare-following">Compare with Following</button>
+                    </div>
+                    <div class="results" id="compare-results"></div>
+                </section>
+            </main>
         </div>
     `;
-    document.body.innerHTML = appHTML;
 
-    const views = {
-        compare: `
-            <h2>Compare Lists</h2>
-            <p style="color: #a1a1aa; font-size: 14px;">Paste previously extracted usernames and compare with current data in real-time.</p>
-            <textarea id="old-list" placeholder="Paste old usernames here...&#10;mario.rossi&#10;luca_bianchi&#10;giulia99"></textarea>
-            <div style="display: flex; gap: 12px;">
-                <button class="action-btn" id="btn-run-compare-followers">Compare with Followers</button>
-                <button class="action-btn btn-blue" id="btn-run-compare-following">Compare with Following</button>
-            </div>
-            <div id="compare-results" style="margin-top: 24px;"></div>
-        `,
-        extractFollowers: `
-            <h2>Extract Followers</h2>
-            <p style="color: #a1a1aa; font-size: 14px;">Extract the full list of users following this profile.</p>
-            <button class="action-btn" id="btn-start-followers">Start Extraction</button>
-            <div id="followers-results" style="margin-top: 24px;"></div>
-        `,
-        extractFollowing: `
-            <h2>Extract Following</h2>
-            <p style="color: #a1a1aa; font-size: 14px;">Extract the full list of users this profile is following.</p>
-            <button class="action-btn" id="btn-start-following">Start Extraction</button>
-            <div id="following-results" style="margin-top: 24px;"></div>
-        `
-    };
+    const $ = id => document.getElementById(id);
+    const runButtons = ['btn-start-followers', 'btn-start-following', 'btn-run-compare-followers', 'btn-run-compare-following'].map($);
 
-    const viewContainer = document.getElementById('view-container');
+    // First path segment only, so /user/followers/ also works.
+    const getProfileName = () => window.location.pathname.split('/').filter(Boolean)[0];
+    if (getProfileName()) $('profile-name').textContent = '@' + getProfileName();
 
-    // COPY BUTTON FEEDBACK
-    function showSuccessEffect(button) {
-        const originalText = button.innerText;
-        button.innerText = '✓ Copied!';
-        button.style.backgroundColor = '#34d399';
-        button.style.transform = 'scale(0.96)';
-        setTimeout(() => { button.style.transform = 'scale(1)'; }, 100);
-        setTimeout(() => {
-            button.innerText = originalText;
-            button.style.backgroundColor = '';
-        }, 2000);
+    // 5. DOM HELPERS
+    // Usernames and messages always go through textContent, never through HTML.
+    function el(tag, props, ...children) {
+        const node = Object.assign(document.createElement(tag), props);
+        node.append(...children);
+        return node;
     }
 
-    // MULTI-PASS EXTRACTION ENGINE
-    async function extractUsersSafe(type, logElement, counterElement) {
-        // FIX: robust username parsing. pathname.replace(/\//g,'') broke on
-        // multi-segment paths like /user/followers/. Take the first segment only.
-        const username = window.location.pathname.split('/').filter(Boolean)[0];
-        if (!username) throw new Error("WARNING: You are not on a user profile page!");
+    function notice(text, isError) {
+        return el('p', { className: isError ? 'notice error' : 'notice', textContent: text });
+    }
 
-        logElement.innerHTML = `<p style="color: #3b82f6;">✓ Analyzing profile @${username}...</p>`;
+    function copyButton(id, text) {
+        const button = el('button', { id, className: 'action-btn secondary', textContent: 'Copy List' });
+        let resetTimer;
+        button.onclick = async () => {
+            try {
+                await navigator.clipboard.writeText(text);
+                button.textContent = '✓ Copied!';
+            } catch (err) {
+                button.textContent = 'Copy failed, try again';
+            }
+            clearTimeout(resetTimer);
+            resetTimer = setTimeout(() => { button.textContent = 'Copy List'; }, 2000);
+        };
+        return button;
+    }
 
-        const resInfo = await fetch(`https://www.instagram.com/api/v1/users/web_profile_info/?username=${username}`, {
-            headers: { 'X-IG-App-ID': '936619743392459' }
-        });
-        if (!resInfo.ok) throw new Error("Profile not found or rate limited.");
+    // Shows the live counter in `container` and returns the function that updates it.
+    function createProgress(container) {
+        const number = el('span', { textContent: '0' });
+        const total = el('small', { textContent: 'unique accounts' });
+        const bar = el('div');
+        const status = el('p', { className: 'muted', textContent: 'Reading profile...' });
+        status.setAttribute('role', 'status');
+        container.replaceChildren(
+            el('div', { className: 'count' }, number, total),
+            el('div', { className: 'track' }, bar),
+            status
+        );
+        return ({ size, expected, message }) => {
+            number.textContent = size;
+            total.textContent = `of ${expected} accounts`;
+            bar.style.width = (expected ? Math.min(100, size / expected * 100) : 0) + '%';
+            status.textContent = message;
+        };
+    }
 
-        const dataInfo = await resInfo.json();
-        // FIX: guard against missing data (logged-out / changed API shape).
-        const user = dataInfo && dataInfo.data && dataInfo.data.user;
-        if (!user) throw new Error("Could not read profile data. Make sure you are logged in to Instagram.");
-        const userId = user.id;
+    // 6. MULTI-PASS EXTRACTION ENGINE
+    async function extractUsers(type, onProgress) {
+        const username = getProfileName();
+        if (!username) throw new Error('You are not on a user profile page.');
 
-        const expectedCount = type === 'followers'
-            ? user.edge_followed_by.count
-            : user.edge_follow.count;
+        const profileResponse = await fetch(`${API}/users/web_profile_info/?username=${username}`, REQUEST_OPTIONS);
+        if (!profileResponse.ok) throw new Error('Profile not found or rate limited.');
 
-        // FIX: fail loudly on private accounts instead of silently returning 0.
+        const profile = await profileResponse.json();
+        const user = profile && profile.data && profile.data.user;
+        if (!user) throw new Error('Could not read profile data. Make sure you are logged in to Instagram.');
         if (user.is_private && !user.followed_by_viewer) {
             throw new Error("This account is private and you don't follow it, so its list can't be accessed.");
         }
 
-        let globalSet = new Set();
-        let pass = 1;
-        const maxPasses = 8;
-        let previousSize = 0;
+        const expected = (type === 'followers' ? user.edge_followed_by : user.edge_follow).count;
+        const found = new Set();
+        const report = message => onProgress({ size: found.size, expected, message });
         let interrupted = false;
         let rateLimitRetries = 0;
-        const maxRateLimitRetries = 5;
 
-        logElement.innerHTML += `<p style="color: #10b981;">✓ Target: ${expectedCount} accounts. Starting multi-pass scraping...</p>`;
+        report('Starting pass 1...');
 
-        while (globalSet.size < expectedCount && pass <= maxPasses) {
+        for (let pass = 1; found.size < expected; pass++) {
+            const sizeBeforePass = found.size;
             let maxId = '';
-            let hasNext = true;
 
-            while (hasNext) {
-                const url = `https://www.instagram.com/api/v1/friendships/${userId}/${type}/?count=50${maxId ? '&max_id=' + encodeURIComponent(maxId) : ''}`;
+            while (true) {
+                const url = `${API}/friendships/${user.id}/${type}/?count=${PAGE_SIZE}${maxId ? '&max_id=' + encodeURIComponent(maxId) : ''}`;
 
                 let response;
                 try {
-                    response = await fetch(url, { headers: { 'X-IG-App-ID': '936619743392459' }});
-                } catch (netErr) {
+                    response = await fetch(url, REQUEST_OPTIONS);
+                } catch (networkError) {
                     interrupted = true;
                     break;
                 }
 
                 if (response.status === 429) {
                     rateLimitRetries++;
-                    if (rateLimitRetries > maxRateLimitRetries) {
-                        throw new Error("Rate limited too many times. Wait a few minutes and try again.");
+                    if (rateLimitRetries > MAX_RATE_LIMIT_RETRIES) {
+                        throw new Error('Rate limited too many times. Wait a few minutes and try again.');
                     }
-                    logElement.innerHTML = `<span style="color: #ef4444;">Rate limit hit (${rateLimitRetries}/${maxRateLimitRetries}). Pausing 15 seconds...</span>`;
-                    await new Promise(r => setTimeout(r, 15000));
+                    report(`Rate limit hit (${rateLimitRetries}/${MAX_RATE_LIMIT_RETRIES}). Pausing 15 seconds...`);
+                    await sleep(RATE_LIMIT_PAUSE_MS);
                     continue;
-                } else if (!response.ok) {
+                }
+                if (!response.ok) {
                     interrupted = true;
                     break;
                 }
 
                 rateLimitRetries = 0;
                 const data = await response.json();
-
-                if (data.users) {
-                    data.users.forEach(u => {
-                        if (u && u.username) globalSet.add(u.username.trim().toLowerCase());
-                    });
+                for (const u of data.users || []) {
+                    if (u && u.username) found.add(u.username.trim().toLowerCase());
                 }
+                report(`Pass ${pass}: fetching next batch...`);
 
-                counterElement.innerText = `${globalSet.size} / ${expectedCount} unique`;
-                logElement.innerText = `Pass ${pass}: Fetching next batch...`;
-
-                hasNext = !!data.next_max_id;
                 maxId = data.next_max_id;
-
-                await new Promise(r => setTimeout(r, 1500 + Math.random() * 1000));
+                if (!maxId) break;
+                await pace();
             }
 
-            if (interrupted || globalSet.size >= expectedCount) break;
+            // Stop when done, blocked, out of passes, or when a pass found nobody new.
+            // No pause is needed here because no request follows.
+            if (interrupted || found.size >= expected || found.size === sizeBeforePass || pass === MAX_PASSES) break;
 
-            if (globalSet.size === previousSize) {
-                logElement.innerHTML += `<br><span style="color: #f59e0b;">Pass ${pass} completed with no new users. Remaining may be deactivated or hidden.</span>`;
-                break;
-            }
-
-            previousSize = globalSet.size;
-            pass++;
-
-            if (pass <= maxPasses) {
-                logElement.innerHTML = `<span style="color: #f59e0b;">End of pass. Instagram truncated results. Pausing before next attempt...</span>`;
-                await new Promise(r => setTimeout(r, 4000));
-            }
+            report(`Pass ${pass} ended early: Instagram truncated the results. Pausing before the next pass...`);
+            await pace();
+            await sleep(PASS_PAUSE_MS);
         }
 
-        const complete = globalSet.size >= expectedCount;
-        if (interrupted) {
-            logElement.innerHTML += `<p style="color: #ef4444;">⚠ Extraction interrupted by Instagram (block or network error). Got ${globalSet.size}/${expectedCount} — results are partial.</p>`;
-        } else if (complete) {
-            logElement.innerHTML += `<p style="color: #10b981;">✓ Extraction complete: ${globalSet.size} unique accounts.</p>`;
-        } else {
-            logElement.innerHTML += `<p style="color: #f59e0b;">⚠ Partial extraction: ${globalSet.size}/${expectedCount}. Instagram did not return all accounts.</p>`;
-        }
-        return { users: Array.from(globalSet), expectedCount, complete, interrupted };
+        return { users: found, expected, complete: found.size >= expected, interrupted };
     }
 
-    // COMPARISON LOGIC
-    async function runComparison(type) {
-        const oldListText = document.getElementById('old-list').value;
-        const btnFollowers = document.getElementById('btn-run-compare-followers');
-        const btnFollowing = document.getElementById('btn-run-compare-following');
-        const resultsDiv = document.getElementById('compare-results');
-
-        if (!oldListText.trim()) { alert("Please paste the old list first!"); return; }
-
-        const rawOldList = oldListText.split(/[\r\n\t, ]+/).map(n => n.trim().toLowerCase()).filter(n => n !== '');
-        const oldSet = new Set(rawOldList);
-        const oldListClean = Array.from(oldSet);
-
-        btnFollowers.disabled = true; btnFollowing.disabled = true;
-        btnFollowers.style.opacity = "0.5"; btnFollowing.style.opacity = "0.5";
-
-        try {
-            resultsDiv.innerHTML = `
-                <h3 id="compare-counter" style="color: #fff; margin: 16px 0;">0 unique extracted</h3>
-                <p style="color: #a1a1aa; font-size: 12px;" id="compare-status-log">Preparing multi-pass...</p>
-            `;
-
-            const counterEl = document.getElementById('compare-counter');
-            const logEl = document.getElementById('compare-status-log');
-
-            const result = await extractUsersSafe(type, logEl, counterEl);
-            const newListClean = result.users;
-            const newSet = new Set(newListClean);
-            const lost = oldListClean.filter(x => !newSet.has(x));
-            const gained = newListClean.filter(x => !oldSet.has(x));
-
-            // FIX: warn when the current list is incomplete — otherwise the
-            // "no longer present" column is full of false positives.
-            let warningBanner = '';
-            if (!result.complete) {
-                warningBanner =
-                    '<div style="background: #422006; border: 1px solid #f59e0b; color: #fde68a; padding: 12px 16px; border-radius: 8px; margin-top: 16px; font-size: 13px; line-height: 1.4;">' +
-                    '⚠ Current list is incomplete (' + newSet.size + '/' + result.expectedCount + ' extracted). ' +
-                    'Some users in "No longer present" may be false positives — Instagram did not return everyone.' +
-                    '</div>';
-            }
-
-            const lostLabel = 'No longer present (' + lost.length + ')';
-            const gainedLabel = 'New users (' + gained.length + ')';
-            const lostBody = lost.length > 0 ? lost.join('<br><br>') : 'No users lost!';
-            const gainedBody = gained.length > 0 ? gained.join('<br><br>') : 'No new users!';
-            const lostBtn = lost.length > 0 ? '<button class="action-btn btn-purple" id="btn-copy-lost" style="margin-top: 16px; padding: 10px; font-size: 13px;">Copy List</button>' : '';
-            const gainedBtn = gained.length > 0 ? '<button class="action-btn btn-purple" id="btn-copy-gained" style="margin-top: 16px; padding: 10px; font-size: 13px;">Copy List</button>' : '';
-
-            resultsDiv.innerHTML = `
-                ${warningBanner}
-                <h3 style="margin-top: 24px; color: #fff; border-bottom: 1px solid #27272a; padding-bottom: 12px;">
-                    Comparison Results (${type === 'followers' ? 'Followers' : 'Following'})
-                    <span style="font-size: 14px; color: #a1a1aa; font-weight: normal; margin-left: 12px;">
-                        [ Old list: ${oldSet.size} | Current: ${newSet.size} ]
-                    </span>
-                </h3>
-
-                <div style="display: flex; gap: 20px; margin-top: 16px;">
-                    <div style="flex: 1; background: #27272a; padding: 16px; border-radius: 8px; border-left: 4px solid #ef4444; display: flex; flex-direction: column; justify-content: space-between;">
-                        <div>
-                            <h4 style="color: #ef4444; margin-top: 0; margin-bottom: 12px;">${lostLabel}</h4>
-                            <div style="font-family: monospace; font-size: 13px; color: #d4d4d8; max-height: 250px; overflow-y: auto;">
-                                ${lostBody}
-                            </div>
-                        </div>
-                        ${lostBtn}
-                    </div>
-
-                    <div style="flex: 1; background: #27272a; padding: 16px; border-radius: 8px; border-left: 4px solid #10b981; display: flex; flex-direction: column; justify-content: space-between;">
-                        <div>
-                            <h4 style="color: #10b981; margin-top: 0; margin-bottom: 12px;">${gainedLabel}</h4>
-                            <div style="font-family: monospace; font-size: 13px; color: #d4d4d8; max-height: 250px; overflow-y: auto;">
-                                ${gainedBody}
-                            </div>
-                        </div>
-                        ${gainedBtn}
-                    </div>
-                </div>
-            `;
-
-            if (lost.length > 0) {
-                document.getElementById('btn-copy-lost').onclick = function() {
-                    navigator.clipboard.writeText(lost.join('\n')).then(() => showSuccessEffect(this));
-                };
-            }
-            if (gained.length > 0) {
-                document.getElementById('btn-copy-gained').onclick = function() {
-                    navigator.clipboard.writeText(gained.join('\n')).then(() => showSuccessEffect(this));
-                };
-            }
-        } catch(err) {
-            resultsDiv.innerHTML += `<p style="color: #ef4444; font-weight:bold;">Error: ${err.message}</p>`;
-        } finally {
-            btnFollowers.disabled = false; btnFollowing.disabled = false;
-            btnFollowers.style.opacity = "1"; btnFollowing.style.opacity = "1";
-        }
+    function describePartial({ users, expected, interrupted }) {
+        const reason = interrupted
+            ? 'Instagram blocked a request or the network failed.'
+            : 'Instagram did not return all accounts.';
+        return `Partial extraction: ${users.size} of ${expected}. ${reason}`;
     }
 
-    // EXTRACT FOLLOWERS
-    async function runFollowersExtraction() {
-        const resultsDiv = document.getElementById('followers-results');
-        const btn = document.getElementById('btn-start-followers');
-        btn.disabled = true; btn.innerText = "Extraction in progress..."; btn.style.opacity = "0.5";
-
+    // Runs one job at a time: two extractions together would double the request rate.
+    async function runJob(button, container, job) {
+        const label = button.textContent;
+        runButtons.forEach(b => { b.disabled = true; });
+        button.textContent = 'Extraction in progress...';
         try {
-            resultsDiv.innerHTML = `
-                <h3 id="ext-fol-counter" style="color: #fff; margin: 16px 0;">0 unique extracted</h3>
-                <p style="color: #a1a1aa; font-size: 12px;" id="ext-fol-log">Starting multi-pass engine...</p>
-            `;
-            const counterEl = document.getElementById('ext-fol-counter');
-            const logEl = document.getElementById('ext-fol-log');
-
-            const result = await extractUsersSafe('followers', logEl, counterEl);
-            const followers = result.users;
-
-            const statusMsg = result.complete
-                ? '<p style="color: #10b981; font-weight: bold; margin-bottom: 8px;">✓ Extraction completed successfully!</p>'
-                : '<p style="color: #f59e0b; font-weight: bold; margin-bottom: 8px;">⚠ Partial extraction (' + followers.length + '/' + result.expectedCount + '). Instagram limited the results.</p>';
-
-            resultsDiv.innerHTML = `
-                ${statusMsg}
-                <p style="color: #a1a1aa; font-size: 14px; margin-bottom: 8px;">Total: ${followers.length} unique accounts.</p>
-                <textarea readonly id="extracted-list">${followers.join('\n')}</textarea>
-                <button class="action-btn btn-purple" id="btn-copy-followers">Copy List</button>
-            `;
-            document.getElementById('btn-copy-followers').onclick = function() {
-                navigator.clipboard.writeText(followers.join('\n')).then(() => showSuccessEffect(this));
-            };
+            await job(createProgress(container));
         } catch (err) {
-            resultsDiv.innerHTML += `<p style="color: #ef4444; font-weight:bold;">Error: ${err.message}</p>`;
+            container.append(notice('Error: ' + err.message, true));
         } finally {
-            btn.disabled = false; btn.innerText = "Start Extraction"; btn.style.opacity = "1";
+            button.textContent = label;
+            runButtons.forEach(b => { b.disabled = false; });
         }
     }
 
-    // EXTRACT FOLLOWING
-    async function runFollowingExtraction() {
-        const resultsDiv = document.getElementById('following-results');
-        const btn = document.getElementById('btn-start-following');
-        btn.disabled = true; btn.innerText = "Extraction in progress..."; btn.style.opacity = "0.5";
+    // 7. EXTRACT FOLLOWERS / FOLLOWING
+    function runExtraction(type) {
+        const container = $(`${type}-results`);
+        return runJob($(`btn-start-${type}`), container, async onProgress => {
+            const result = await extractUsers(type, onProgress);
+            const text = Array.from(result.users).join('\n');
+            const list = el('textarea', { id: `extracted-${type}`, readOnly: true, value: text });
+            list.setAttribute('aria-label', 'Extracted usernames');
 
-        try {
-            resultsDiv.innerHTML = `
-                <h3 id="ext-fow-counter" style="color: #fff; margin: 16px 0;">0 unique extracted</h3>
-                <p style="color: #a1a1aa; font-size: 12px;" id="ext-fow-log">Starting multi-pass engine...</p>
-            `;
-            const counterEl = document.getElementById('ext-fow-counter');
-            const logEl = document.getElementById('ext-fow-log');
+            container.replaceChildren(
+                el('div', { className: 'count' }, String(result.users.size), el('small', { textContent: 'unique accounts' })),
+                result.complete
+                    ? el('p', { className: 'muted', textContent: '✓ Extraction complete.' })
+                    : notice(describePartial(result)),
+                el('div', { className: 'list-head' }, el('h3', { textContent: 'Usernames' }), copyButton(`btn-copy-${type}`, text)),
+                list
+            );
+        });
+    }
 
-            const result = await extractUsersSafe('following', logEl, counterEl);
-            const following = result.users;
+    // 8. COMPARISON LOGIC
+    function renderComparison(container, type, oldSet, result) {
+        const gone = Array.from(oldSet).filter(name => !result.users.has(name));
+        const added = Array.from(result.users).filter(name => !oldSet.has(name));
+        const groups = [
+            { label: 'No longer present', count: gone.length, color: 'var(--gone)' },
+            { label: 'Unchanged', count: oldSet.size - gone.length, color: 'var(--same)' },
+            { label: 'New users', count: added.length, color: 'var(--new)' }
+        ];
 
-            const statusMsg = result.complete
-                ? '<p style="color: #10b981; font-weight: bold; margin-bottom: 8px;">✓ Extraction completed successfully!</p>'
-                : '<p style="color: #f59e0b; font-weight: bold; margin-bottom: 8px;">⚠ Partial extraction (' + following.length + '/' + result.expectedCount + '). Instagram limited the results.</p>';
+        const strip = el('div', { className: 'strip' });
+        const figures = el('dl', { className: 'figures' });
+        strip.setAttribute('aria-hidden', 'true');
+        for (const { label, count, color } of groups) {
+            if (count > 0) {
+                const segment = el('div', { title: `${label}: ${count}` });
+                segment.style.background = color;
+                segment.style.flexGrow = count;
+                strip.append(segment);
+            }
+            const term = el('dt', { textContent: label });
+            term.style.setProperty('--mark', color);
+            figures.append(el('div', {}, term, el('dd', { textContent: count })));
+        }
 
-            resultsDiv.innerHTML = `
-                ${statusMsg}
-                <p style="color: #a1a1aa; font-size: 14px; margin-bottom: 8px;">Total: ${following.length} unique accounts.</p>
-                <textarea readonly id="extracted-list-following">${following.join('\n')}</textarea>
-                <button class="action-btn btn-purple" id="btn-copy-following">Copy List</button>
-            `;
-            document.getElementById('btn-copy-following').onclick = function() {
-                navigator.clipboard.writeText(following.join('\n')).then(() => showSuccessEffect(this));
-            };
-        } catch (err) {
-            resultsDiv.innerHTML += `<p style="color: #ef4444; font-weight:bold;">Error: ${err.message}</p>`;
-        } finally {
-            btn.disabled = false; btn.innerText = "Start Extraction"; btn.style.opacity = "1";
+        const column = (title, names, emptyText, buttonId) => {
+            const head = el('div', { className: 'list-head' }, el('h3', { textContent: title }));
+            if (names.length === 0) return el('div', {}, head, el('p', { className: 'muted', textContent: emptyText }));
+            const text = names.join('\n');
+            head.append(copyButton(buttonId, text));
+            return el('div', {}, head, el('div', { className: 'user-list', tabIndex: 0, textContent: text }));
+        };
+
+        container.replaceChildren(
+            el('h3', { textContent: `Comparison with ${type === 'followers' ? 'Followers' : 'Following'}` }),
+            el('p', { className: 'muted', textContent: `Old list: ${oldSet.size} accounts. Current list: ${result.users.size} accounts.` })
+        );
+        // An incomplete current list produces false positives among the missing users.
+        if (!result.complete) {
+            container.append(notice(`${describePartial(result)} Some users in "No longer present" may be false positives.`));
+        }
+        container.append(
+            strip,
+            figures,
+            el('div', { className: 'columns' },
+                column('No longer present', gone, 'No users lost.', 'btn-copy-lost'),
+                column('New users', added, 'No new users.', 'btn-copy-gained'))
+        );
+    }
+
+    function runComparison(type) {
+        const container = $('compare-results');
+        const oldSet = new Set($('old-list').value.toLowerCase().split(/[\s,]+/).filter(Boolean));
+        if (oldSet.size === 0) {
+            container.replaceChildren(notice('Paste the old list first.', true));
+            $('old-list').focus();
+            return;
+        }
+        return runJob($(`btn-run-compare-${type}`), container, async onProgress => {
+            renderComparison(container, type, oldSet, await extractUsers(type, onProgress));
+        });
+    }
+
+    // 9. NAVIGATION
+    const tabs = Array.from(document.querySelectorAll('.menu-btn'));
+    function showView(tab) {
+        for (const t of tabs) {
+            const isActive = t === tab;
+            t.classList.toggle('active', isActive);
+            if (isActive) t.setAttribute('aria-current', 'page'); else t.removeAttribute('aria-current');
+            $(t.dataset.view).hidden = !isActive;
         }
     }
 
-    // VIEW NAVIGATION
-    function setView(viewName, activeBtnId) {
-        document.querySelectorAll('.menu-btn').forEach(btn => btn.classList.remove('active'));
-        document.getElementById(activeBtnId).classList.add('active');
-        viewContainer.innerHTML = views[viewName];
-
-        if(viewName === 'compare') {
-            document.getElementById('btn-run-compare-followers').onclick = () => runComparison('followers');
-            document.getElementById('btn-run-compare-following').onclick = () => runComparison('following');
-        } else if (viewName === 'extractFollowers') {
-            document.getElementById('btn-start-followers').onclick = runFollowersExtraction;
-        } else if (viewName === 'extractFollowing') {
-            document.getElementById('btn-start-following').onclick = runFollowingExtraction;
-        }
-    }
-
-    // SETUP NAVIGATION BUTTONS
-    document.getElementById('nav-compare').addEventListener('click', () => setView('compare', 'nav-compare'));
-    document.getElementById('nav-followers').addEventListener('click', () => setView('extractFollowers', 'nav-followers'));
-    document.getElementById('nav-following').addEventListener('click', () => setView('extractFollowing', 'nav-following'));
+    tabs.forEach(tab => { tab.onclick = () => showView(tab); });
+    ['followers', 'following'].forEach(type => {
+        $(`btn-start-${type}`).onclick = () => runExtraction(type);
+        $(`btn-run-compare-${type}`).onclick = () => runComparison(type);
+    });
+    showView(tabs[0]);
 })();
-//22
+//23
